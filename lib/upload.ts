@@ -704,6 +704,11 @@ export class BaseUpload {
         throw new DetailedError('tus: upload is currently locked; retry later', undefined, req, res)
       }
 
+      // Rate limiting does not invalidate the upload URL.
+      if (status === 429) {
+        throw new DetailedError('tus: too many requests while resuming upload', undefined, req, res)
+      }
+
       if (inStatusCategory(status, 400)) {
         // Remove stored fingerprint and corresponding endpoint,
         // on client errors since the file can not be found
@@ -1104,7 +1109,7 @@ function shouldRetry(
   // - retryDelays option is set
   // - we didn't exceed the maxium number of retries, yet, and
   // - this error was caused by a request or it's response and
-  // - the error is server error (i.e. not a status 4xx except a 409 or 423) or
+  // - the error qualifies for a retry by default or
   // a onShouldRetry is specified and returns true
   // - the browser does not indicate that we are offline
   const isNetworkError = 'originalRequest' in err && err.originalRequest != null
@@ -1124,13 +1129,17 @@ function shouldRetry(
 }
 
 /**
- * determines if the request should be retried. Will only retry if not a status 4xx except a 409 or 423
+ * Retry non-4xx responses, conflicts, locks and rate-limited resume checks.
  * @param {DetailedError} err
  * @returns {boolean}
  */
 function defaultOnShouldRetry(err: DetailedError): boolean {
   const status = err.originalResponse ? err.originalResponse.getStatus() : 0
-  return (!inStatusCategory(status, 400) || status === 409 || status === 423) && isOnline()
+  const rateLimitedResume = status === 429 && err.originalRequest?.getMethod() === 'HEAD'
+  return (
+    (!inStatusCategory(status, 400) || status === 409 || status === 423 || rateLimitedResume) &&
+    isOnline()
+  )
 }
 
 /**

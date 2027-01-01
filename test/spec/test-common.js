@@ -727,6 +727,87 @@ describe('tus', () => {
       })
     })
 
+    it('should report HEAD 429 without replacing the upload when retries are disabled', async () => {
+      const httpStack = new TestHttpStack()
+      const uploadUrl = 'http://tus.io/files/upload'
+      const onError = waitableFunction('onError')
+      const upload = new Upload(getBlob('hello world'), {
+        httpStack,
+        endpoint: 'http://tus.io/uploads',
+        uploadUrl,
+        retryDelays: null,
+        onError,
+      })
+      upload.start()
+
+      const head = await httpStack.nextRequest()
+      expect(head.method).toBe('HEAD')
+      head.respondWith({ status: 429 })
+
+      await Promise.race([onError.toBeCalled(), httpStack.nextRequest()])
+      expect(onError).toHaveBeenCalledTimes(1)
+      expect(upload.url).toBe(uploadUrl)
+      if (onError.calls.any()) {
+        const [error] = onError.calls.argsFor(0)
+        expect(error.originalRequest).toBe(head)
+        expect(error.originalResponse.getStatus()).toBe(429)
+      }
+    })
+
+    it('should retry HEAD 429 on the original URL by default', async () => {
+      const httpStack = new TestHttpStack()
+      const uploadUrl = 'http://tus.io/files/upload'
+      const onSuccess = waitableFunction('onSuccess')
+      const upload = new Upload(getBlob('hello world'), {
+        httpStack,
+        endpoint: 'http://tus.io/uploads',
+        uploadUrl,
+        retryDelays: [0],
+        onSuccess,
+      })
+      upload.start()
+
+      const head = await httpStack.nextRequest()
+      expect(head.method).toBe('HEAD')
+      head.respondWith({ status: 429 })
+
+      const retry = await httpStack.nextRequest()
+      expect(retry.method).toBe('HEAD')
+      expect(retry.url).toBe(uploadUrl)
+      if (retry.method !== 'HEAD') return
+      retry.respondWith({
+        status: 200,
+        responseHeaders: { 'Upload-Offset': '11', 'Upload-Length': '11' },
+      })
+      await onSuccess.toBeCalled()
+      expect(upload.url).toBe(uploadUrl)
+    })
+
+    it('should stop after the last HEAD 429 retry without creating an upload', async () => {
+      const httpStack = new TestHttpStack()
+      const uploadUrl = 'http://tus.io/files/upload'
+      const onError = waitableFunction('onError')
+      const upload = new Upload(getBlob('hello world'), {
+        httpStack,
+        endpoint: 'http://tus.io/uploads',
+        uploadUrl,
+        retryDelays: [0],
+        onError,
+      })
+      upload.start()
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const head = await httpStack.nextRequest()
+        expect(head.method).toBe('HEAD')
+        expect(head.url).toBe(uploadUrl)
+        if (head.method !== 'HEAD') return
+        head.respondWith({ status: 429 })
+      }
+      await Promise.race([onError.toBeCalled(), httpStack.nextRequest()])
+      expect(onError).toHaveBeenCalledTimes(1)
+      expect(upload.url).toBe(uploadUrl)
+    })
+
     it('should emit an error if an upload is locked', async () => {
       const testStack = new TestHttpStack()
       const file = getBlob('hello world')

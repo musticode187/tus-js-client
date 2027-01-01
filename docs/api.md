@@ -93,7 +93,7 @@ _Default value:_ `null`
 
 An optional function called once an error appears and before retrying.
 
-When no callback is specified, the retry behavior will be the default one: any status codes of 409, 423 or any other than 4XX will be treated as a server error and the request will be retried automatically, as long as the browser does not indicate that we are offline.
+When no callback is specified, the retry behavior will be the default one: responses with status 409 or 423, a 429 response to a HEAD request, and responses outside the 4XX range will be treated as a server error and the request will be retried automatically, as long as the browser does not indicate that we are offline.
 
 When a callback is specified, its return value will influence the retry behavior: The function must return `true` if the request should be retried, `false` otherwise. The argument will be an `Error` instance with additional information about the involved requests.
 
